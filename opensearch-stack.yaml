@@ -1,0 +1,201 @@
+namespace: opensearch
+
+stack:
+  defines: runnable
+  inherits: opensearch/base
+
+  metadata:
+    name: OpenSearch Standalone Stack
+    description: |
+      Production-oriented standalone OpenSearch deployment with persistent data,
+      Security plugin enabled, an admin password read from a plain Monk secret,
+      and REST API exposure through Monk ingress only.
+    tags: opensearch, search, analytics, standalone, production
+    website: https://opensearch.org/
+    source: https://github.com/opensearch-project/OpenSearch
+    publisher: monk.io
+    private: false
+
+  permitted-secrets:
+    opensearch-admin-password: true
+
+  variables:
+    disable-security-plugin:
+      type: bool
+      env: DISABLE_SECURITY_PLUGIN
+      value: false
+      description: Keeps the OpenSearch Security plugin enabled for production-intended deployments.
+    initial-admin-password:
+      type: string
+      env: OPENSEARCH_INITIAL_ADMIN_PASSWORD
+      value: <- secret("opensearch-admin-password")
+      description: Sensitive initial admin password read from the plain Monk secret opensearch-admin-password before deploying this secure stack.
+    storage-volume-name:
+      type: string
+      value: opensearch-stack
+      description: Monk volume subdirectory used for persistent production stack data.
+
+  services:
+    http:
+      container: opensearch
+      port: <- $http-port
+      protocol: tcp
+      ingress-routes:
+        default:
+          path-prefix: /
+      description: Authenticated OpenSearch REST API exposed through Monk ingress for production deployments.
+    performance:
+      container: opensearch
+      port: <- $performance-port
+      protocol: tcp
+      description: Private OpenSearch performance analyzer endpoint for Monk network connections.
+
+stack-local-node:
+  defines: runnable
+  inherits: opensearch/base
+
+  metadata:
+    name: OpenSearch Standalone Local Node
+    description: |
+      Local verification flavor of the OpenSearch node. The Security plugin is
+      disabled to avoid default credentials, and OpenSearch remains private on
+      the Monk network while the connected health workload is published.
+    tags: opensearch, search, analytics, standalone, local
+    website: https://opensearch.org/
+    source: https://github.com/opensearch-project/OpenSearch
+    publisher: monk.io
+    private: false
+
+  variables:
+    storage-volume-name:
+      type: string
+      value: opensearch-stack-local
+      description: Monk volume subdirectory used for persistent local flavor data.
+
+  services:
+    http:
+      container: opensearch
+      port: <- $http-port
+      protocol: tcp
+      description: Private OpenSearch REST API endpoint used by the local health workload.
+    performance:
+      container: opensearch
+      port: <- $performance-port
+      protocol: tcp
+      description: Private OpenSearch performance analyzer endpoint for local Monk network connections.
+
+stack-local-health:
+  defines: runnable
+
+  metadata:
+    name: OpenSearch Standalone Local Health
+    description: |
+      Local HTTP health workload for standalone verification. It reads
+      OpenSearch connection details from Monk connections and returns HTTP 200
+      from /health only when the connected OpenSearch REST API responds.
+    tags: opensearch, healthcheck, standalone, local
+    website: https://opensearch.org/
+    source: https://github.com/opensearch-project/OpenSearch
+    publisher: monk.io
+    private: false
+
+  variables:
+    opensearch-host:
+      type: string
+      env: OPENSEARCH_HOST
+      value: <- connection-hostname("opensearch")
+      description: OpenSearch hostname read from the Monk connection.
+    opensearch-port:
+      type: int
+      env: OPENSEARCH_PORT
+      value: <- connection-port("opensearch")
+      description: OpenSearch REST API port read from the Monk connection.
+    health-port:
+      type: int
+      env: HEALTH_PORT
+      value: 8088
+      description: HTTP health service port inside the health container.
+    health-host-port:
+      type: int
+      value: 9208
+      description: Non-privileged host port published by the local health endpoint.
+
+  containers:
+    health:
+      image: python
+      image-tag: 3.13-alpine
+      restart: unless-stopped
+      bash: |
+        python - <<'PY'
+        import os
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        opensearch_host = os.environ.get("OPENSEARCH_HOST", "127.0.0.1")
+        opensearch_port = int(os.environ.get("OPENSEARCH_PORT", "9200"))
+        health_port = int(os.environ.get("HEALTH_PORT", "8088"))
+
+        def opensearch_ok():
+            url = f"http://{opensearch_host}:{opensearch_port}/_cluster/health"
+            with urllib.request.urlopen(url, timeout=3) as response:
+                return response.status == 200
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != "/health":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                try:
+                    ok = opensearch_ok()
+                except Exception:
+                    ok = False
+                self.send_response(200 if ok else 503)
+                self.send_header("content-type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}\n' if ok else b'{"status":"error"}\n')
+
+            def log_message(self, fmt, *args):
+                return
+
+        HTTPServer(("0.0.0.0", health_port), Handler).serve_forever()
+        PY
+
+  services:
+    health:
+      container: health
+      port: <- $health-port
+      protocol: tcp
+      publish: true
+      host-port: <- $health-host-port
+      description: Published local HTTP endpoint for external verification of OpenSearch readiness.
+
+  connections:
+    opensearch:
+      runnable: opensearch/stack-local-node
+      service: http
+
+  depends:
+    wait-for:
+      runnables:
+        - opensearch/stack-local-node
+      timeout: 180
+
+stack-local:
+  defines: process-group
+
+  metadata:
+    name: OpenSearch Standalone Local Stack
+    description: |
+      Local deployment flavor of the standalone OpenSearch stack. It keeps the
+      OpenSearch REST API private on the Monk network and publishes only a
+      non-privileged HTTP health endpoint for external smoke testing.
+    tags: opensearch, search, analytics, standalone, local
+    website: https://opensearch.org/
+    source: https://github.com/opensearch-project/OpenSearch
+    publisher: monk.io
+    private: false
+
+  runnable-list:
+    - opensearch/stack-local-node
+    - opensearch/stack-local-health

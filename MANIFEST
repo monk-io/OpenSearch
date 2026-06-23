@@ -1,0 +1,4 @@
+LOAD opensearch.yaml
+LOAD opensearch-stack.yaml
+
+ENTRY opensearch/stack-local

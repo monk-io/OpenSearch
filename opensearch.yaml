@@ -1,0 +1,106 @@
+namespace: opensearch
+
+base:
+  defines: runnable
+
+  metadata:
+    name: OpenSearch
+    description: |
+      Reusable OpenSearch node template. OpenSearch is the deployable search
+      runtime itself and does not require a separate database, queue, object
+      store, vector store, or model server to start.
+    tags: opensearch, search, analytics, database, standalone
+    website: https://opensearch.org/
+    source: https://github.com/opensearch-project/OpenSearch
+    publisher: monk.io
+    private: false
+
+  variables:
+    opensearch-image-tag:
+      type: string
+      value: "3"
+      description: Public opensearchproject/opensearch Docker image tag to run.
+    node-name:
+      type: string
+      env: node.name
+      value: opensearch-node
+      description: OpenSearch node name advertised inside the cluster.
+    cluster-name:
+      type: string
+      env: cluster.name
+      value: opensearch-cluster
+      description: OpenSearch cluster name for this deployment.
+    discovery-type:
+      type: string
+      env: discovery.type
+      value: single-node
+      description: Discovery mode. Single-node is appropriate for this default standalone package.
+    bootstrap-memory-lock:
+      type: bool
+      env: bootstrap.memory_lock
+      value: true
+      description: Enables OpenSearch bootstrap memory locking inside the container.
+    java-opts:
+      type: string
+      env: OPENSEARCH_JAVA_OPTS
+      value: "-Xms512m -Xmx512m"
+      description: JVM heap sizing passed to OpenSearch.
+    disable-security-plugin:
+      type: bool
+      env: DISABLE_SECURITY_PLUGIN
+      value: true
+      description: Whether to disable the OpenSearch Security plugin. Production inheriting templates should set this false.
+    initial-admin-password:
+      type: string
+      env: OPENSEARCH_INITIAL_ADMIN_PASSWORD
+      value: ""
+      description: Sensitive initial admin password. Empty is valid only when security is disabled; inheriting secure deployments must set secret("opensearch-admin-password") or another plain secret name.
+    http-port:
+      type: int
+      env: HTTP_PORT
+      value: 9200
+      description: OpenSearch REST API port inside the container and Monk network.
+    performance-port:
+      type: int
+      env: PERFORMANCE_PORT
+      value: 9600
+      description: OpenSearch performance analyzer port inside the container and Monk network.
+    storage-volume-name:
+      type: string
+      value: opensearch-data
+      description: Monk volume subdirectory used for persistent OpenSearch data.
+
+  containers:
+    opensearch:
+      image: opensearchproject/opensearch
+      image-tag: <- $opensearch-image-tag
+      restart: unless-stopped
+      ulimits:
+        memlock:
+          soft: -1
+          hard: -1
+        nofile:
+          soft: 65536
+          hard: 65536
+      paths:
+        - <- `${volume-path}/${storage-volume-name}:/usr/share/opensearch/data`
+
+  services:
+    http:
+      container: opensearch
+      port: <- $http-port
+      protocol: tcp
+      description: Private OpenSearch REST API endpoint for Monk network connections.
+    performance:
+      container: opensearch
+      port: <- $performance-port
+      protocol: tcp
+      description: Private OpenSearch performance analyzer endpoint for Monk network connections.
+
+  checks:
+    readiness:
+      code: >-
+        exec("opensearch", "/bin/bash", "-ec", "true < /dev/tcp/127.0.0.1/9200 && echo ready") contains?("ready")
+      initialDelay: 30
+      period: 10
+      attempts: 36
