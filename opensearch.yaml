@@ -65,10 +65,6 @@ base:
       env: PERFORMANCE_PORT
       value: 9600
       description: OpenSearch performance analyzer port inside the container and Monk network.
-    storage-volume-name:
-      type: string
-      value: opensearch-data
-      description: Monk volume subdirectory used for persistent OpenSearch data.
 
   containers:
     opensearch:
@@ -82,8 +78,13 @@ base:
         nofile:
           soft: 65536
           hard: 65536
-      paths:
-        - <- `${volume-path}/${storage-volume-name}:/usr/share/opensearch/data`
+      mounted-volumes:
+        opensearch-data:
+          path: /usr/share/opensearch/data
+
+  volumes:
+    opensearch-data:
+      kind: local
 
   services:
     http:
