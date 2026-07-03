@@ -30,10 +30,6 @@ stack:
       env: OPENSEARCH_INITIAL_ADMIN_PASSWORD
       value: <- secret("opensearch-admin-password")
       description: Sensitive initial admin password read from the plain Monk secret opensearch-admin-password before deploying this secure stack.
-    storage-volume-name:
-      type: string
-      value: opensearch-stack
-      description: Monk volume subdirectory used for persistent production stack data.
 
   services:
     http:
@@ -65,12 +61,6 @@ stack-local-node:
     source: https://github.com/opensearch-project/OpenSearch
     publisher: monk.io
     private: false
-
-  variables:
-    storage-volume-name:
-      type: string
-      value: opensearch-stack-local
-      description: Monk volume subdirectory used for persistent local flavor data.
 
   services:
     http:
@@ -166,7 +156,6 @@ stack-local-health:
       container: health
       port: <- $health-port
       protocol: tcp
-      publish: true
       host-port: <- $health-host-port
       description: Published local HTTP endpoint for external verification of OpenSearch readiness.
 
